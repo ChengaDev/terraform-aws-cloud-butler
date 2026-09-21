@@ -118,6 +118,43 @@ output "webhook_url" {
 }
 ```
 
+### Tools
+
+The assistant can be given tools to call, on top of its plain conversational
+instructions. The module has no opinion on what a tool *does* — only on
+declaring it and, for `agentcore_gateway`, granting the IAM permission to
+invoke it. Two tool types are supported: `inline_function` (executed
+client-side, by your own code — see `processor.py`) and `agentcore_gateway`
+(executed server-side by AgentCore Gateway):
+
+```hcl
+module "whatsapp_assistant" {
+  source = "github.com/ChengaDev/terraform-aws-cloud-butler"
+
+  # ... other variables ...
+
+  tools = [
+    {
+      name = "add_numbers"
+      type = "inline_function"
+      inline_function = {
+        description  = "Add two numbers together."
+        input_schema = jsonencode({
+          type       = "object"
+          properties = { a = { type = "number" }, b = { type = "number" } }
+          required   = ["a", "b"]
+        })
+      }
+    },
+  ]
+}
+```
+
+An `agentcore_gateway` entry instead takes a `gateway_arn` (and an optional
+`outbound_auth` block) — every tool configured on that Gateway becomes
+available to the assistant. See the `tools` input below for the full shape
+of both types.
+
 A full runnable example lives in [`examples/complete`](./examples/complete).
 
 ```bash
@@ -237,6 +274,7 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_receiver_memory_size"></a> [receiver\_memory\_size](#input\_receiver\_memory\_size) | Memory, in MB, allocated to the receiver Lambda function. | `number` | `128` | no |
 | <a name="input_receiver_timeout"></a> [receiver\_timeout](#input\_receiver\_timeout) | Timeout, in seconds, for the receiver Lambda function. Kept short since it only verifies the request and fires an asynchronous invocation. | `number` | `10` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Additional resource tags merged into every resource created by this module. | `map(string)` | `{}` | no |
+| <a name="input_tools"></a> [tools](#input\_tools) | Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and, for `agentcore_gateway`, granting the IAM permission to invoke it. | <pre>list(object({<br>    name = optional(string)<br>    type = string<br><br>    agentcore_gateway = optional(object({<br>      gateway_arn = string<br>      outbound_auth = optional(object({<br>        aws_iam = optional(bool)<br>        none    = optional(bool)<br>        oauth = optional(object({<br>          provider_arn       = string<br>          scopes             = list(string)<br>          grant_type         = optional(string)<br>          default_return_url = optional(string)<br>          custom_parameters  = optional(map(string))<br>        }))<br>      }))<br>    }))<br><br>    inline_function = optional(object({<br>      description  = string<br>      input_schema = string<br>    }))<br>  }))</pre> | `[]` | no |
 | <a name="input_whatsapp_api_version"></a> [whatsapp\_api\_version](#input\_whatsapp\_api\_version) | Graph API version used when calling the WhatsApp Cloud API to send replies. | `string` | `"v21.0"` | no |
 | <a name="input_whatsapp_app_secret"></a> [whatsapp\_app\_secret](#input\_whatsapp\_app\_secret) | App Secret of the Meta App (Developer Portal > App settings > Basic > App secret). Used to verify the HMAC-SHA256 signature (X-Hub-Signature-256) Meta attaches to every webhook POST, so forged requests to the public webhook URL are rejected before they can trigger a Bedrock invocation or a spoofed reply. | `string` | n/a | yes |
 | <a name="input_whatsapp_phone_number_id"></a> [whatsapp\_phone\_number\_id](#input\_whatsapp\_phone\_number\_id) | Phone number ID of the WhatsApp Business sender, from the Meta Developer Portal > WhatsApp > API Setup page. | `string` | n/a | yes |

@@ -4,6 +4,30 @@ All notable changes to this module are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A `tools` variable on the harness, supporting `agentcore_gateway`
+  (server-side, executed by AgentCore Gateway) and `inline_function`
+  (client-side) tool declarations. The module has no opinion on what a tool
+  does — only on wiring its declaration and, for `agentcore_gateway`,
+  granting the `bedrock-agentcore:InvokeGateway` IAM permission, scoped to
+  exactly the gateway ARNs referenced and added only when at least one
+  `agentcore_gateway` tool is declared.
+
+### Changed
+
+- Narrowed the harness execution role's `AgentCoreMemoryAccess` IAM
+  statement from `bedrock-agentcore:*` on `*` to the 5 actions AWS
+  documents as the minimal set for managed memory
+  (`CreateEvent`/`DeleteEvent`/`GetEvent`/`ListEvents`/`RetrieveMemoryRecords`),
+  scoped to `memory/${harness_name}*`. Confirmed empirically against a real
+  deployed harness that the managed memory resource's name is
+  `${harness_name}-<10 random chars>`, with no `harness_` prefix and no
+  abbreviation of `harness_name` — for names well under this module's
+  40-character cap.
+
 ## [1.0.0]
 
 Initial public release. Deployed and confirmed working end to end against
