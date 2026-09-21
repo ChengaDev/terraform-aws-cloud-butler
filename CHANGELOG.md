@@ -10,11 +10,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 - A `tools` variable on the harness, supporting `agentcore_gateway`
   (server-side, executed by AgentCore Gateway) and `inline_function`
-  (client-side) tool declarations. The module has no opinion on what a tool
-  does — only on wiring its declaration and, for `agentcore_gateway`,
-  granting the `bedrock-agentcore:InvokeGateway` IAM permission, scoped to
-  exactly the gateway ARNs referenced and added only when at least one
-  `agentcore_gateway` tool is declared.
+  (client-side, executed by `processor`) tool declarations. The module has
+  no opinion on what a tool does — only on wiring its declaration and
+  granting the IAM permission to invoke it:
+  `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`,
+  or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. Each
+  statement is scoped to exactly the ARNs referenced and added only when at
+  least one tool of that type is declared. `inline_function`'s actual
+  handler logic lives entirely in the Lambda at `handler_arn`, defined
+  outside this module; `processor` is only given a routing table (tool name
+  -> `handler_arn`, via the new `INLINE_FUNCTION_HANDLERS` environment
+  variable) to forward the call to. Not yet consumed by any Lambda code —
+  that's the tool-call loop, tracked separately.
 
 ### Changed
 

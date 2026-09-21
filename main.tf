@@ -20,6 +20,23 @@ locals {
     for t in var.tools : t.agentcore_gateway.gateway_arn if t.type == "agentcore_gateway"
   ])
 
+  # Distinct handler Lambda ARNs referenced by any inline_function entry in
+  # var.tools, used to scope the InvokeInlineFunctionHandlers IAM statement
+  # below (processor calls these directly — inline_function execution is
+  # client-side, there's no AWS-native mechanism for the harness to invoke
+  # them on its own).
+  inline_function_handler_arns = distinct([
+    for t in var.tools : t.inline_function.handler_arn if t.type == "inline_function"
+  ])
+
+  # Tool name -> handler Lambda ARN, so processor.py knows which Lambda to
+  # invoke for a given inline_function tool call. The module has no opinion
+  # on what any handler does — this is purely a routing table.
+  inline_function_handlers = jsonencode({
+    for t in var.tools : t.name => t.inline_function.handler_arn
+    if t.type == "inline_function"
+  })
+
   common_tags = merge(
     {
       "Project"   = "terraform-aws-cloud-butler"
@@ -235,6 +252,19 @@ data "aws_iam_policy_document" "processor_permissions" {
       values   = ["ssm.${data.aws_region.current.region}.amazonaws.com"]
     }
   }
+
+  # Grants InvokeFunction only when var.tools declares at least one
+  # inline_function entry, scoped to exactly the handler ARNs referenced.
+  # processor is the one that calls these directly — see var.tools.
+  dynamic "statement" {
+    for_each = length(local.inline_function_handler_arns) > 0 ? [1] : []
+    content {
+      sid       = "InvokeInlineFunctionHandlers"
+      effect    = "Allow"
+      actions   = ["lambda:InvokeFunction"]
+      resources = local.inline_function_handler_arns
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "processor_permissions" {
@@ -291,6 +321,9 @@ resource "aws_lambda_function" "processor" {
       PHONE_NUMBER_ID_PARAM = aws_ssm_parameter.whatsapp_phone_number_id.name
       WHATSAPP_API_VERSION  = var.whatsapp_api_version
       ALLOWED_PHONE_NUMBERS = join(",", var.allowed_phone_numbers)
+      # Tool name -> handler Lambda ARN, for routing inline_function tool
+      # calls. Unused until the tool-call loop lands (see var.tools).
+      INLINE_FUNCTION_HANDLERS = local.inline_function_handlers
     }
   }
 

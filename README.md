@@ -122,12 +122,22 @@ output "webhook_url" {
 
 The assistant can be given tools to call, on top of its plain conversational
 instructions. The module has no opinion on what a tool *does* — only on
-declaring it and, for `agentcore_gateway`, granting the IAM permission to
-invoke it. Two tool types are supported: `inline_function` (executed
-client-side, by your own code — see `processor.py`) and `agentcore_gateway`
-(executed server-side by AgentCore Gateway):
+declaring it and granting the IAM permission to invoke it. Two tool types
+are supported: `inline_function` (executed client-side — `processor`
+invokes your Lambda directly and relays its response back to the harness)
+and `agentcore_gateway` (executed server-side by AgentCore Gateway).
+
+An `inline_function` tool's `handler_arn` points at a Lambda function you
+own and deploy separately — this module never builds or owns that logic,
+only calls it:
 
 ```hcl
+# Assumes a Lambda implementing the actual "add two numbers" logic already
+# exists elsewhere (its own Terraform, a separate repo, whatever).
+data "aws_lambda_function" "add_numbers" {
+  function_name = "add-numbers"
+}
+
 module "whatsapp_assistant" {
   source = "github.com/ChengaDev/terraform-aws-cloud-butler"
 
@@ -144,6 +154,7 @@ module "whatsapp_assistant" {
           properties = { a = { type = "number" }, b = { type = "number" } }
           required   = ["a", "b"]
         })
+        handler_arn = data.aws_lambda_function.add_numbers.arn
       }
     },
   ]
@@ -152,8 +163,44 @@ module "whatsapp_assistant" {
 
 An `agentcore_gateway` entry instead takes a `gateway_arn` (and an optional
 `outbound_auth` block) — every tool configured on that Gateway becomes
-available to the assistant. See the `tools` input below for the full shape
-of both types.
+available to the assistant, executed server-side by AgentCore:
+
+```hcl
+tools = [
+  {
+    name = "web_search"
+    type = "agentcore_gateway"
+    agentcore_gateway = {
+      gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/my-gateway"
+      # Omit outbound_auth entirely for the default (SigV4/AWS IAM) auth.
+    }
+  },
+]
+```
+
+For a Gateway target that requires OAuth (for example, one wrapping a
+Google Calendar API tool behind an AgentCore Identity credential
+provider), set `outbound_auth.oauth` instead:
+
+```hcl
+tools = [
+  {
+    name = "calendar"
+    type = "agentcore_gateway"
+    agentcore_gateway = {
+      gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/calendar-gateway"
+      outbound_auth = {
+        oauth = {
+          provider_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/google-calendar"
+          scopes       = ["https://www.googleapis.com/auth/calendar.events"]
+        }
+      }
+    }
+  },
+]
+```
+
+See the `tools` input below for the full shape of both types.
 
 A full runnable example lives in [`examples/complete`](./examples/complete).
 
@@ -274,7 +321,7 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_receiver_memory_size"></a> [receiver\_memory\_size](#input\_receiver\_memory\_size) | Memory, in MB, allocated to the receiver Lambda function. | `number` | `128` | no |
 | <a name="input_receiver_timeout"></a> [receiver\_timeout](#input\_receiver\_timeout) | Timeout, in seconds, for the receiver Lambda function. Kept short since it only verifies the request and fires an asynchronous invocation. | `number` | `10` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Additional resource tags merged into every resource created by this module. | `map(string)` | `{}` | no |
-| <a name="input_tools"></a> [tools](#input\_tools) | Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and, for `agentcore_gateway`, granting the IAM permission to invoke it. | <pre>list(object({<br>    name = optional(string)<br>    type = string<br><br>    agentcore_gateway = optional(object({<br>      gateway_arn = string<br>      outbound_auth = optional(object({<br>        aws_iam = optional(bool)<br>        none    = optional(bool)<br>        oauth = optional(object({<br>          provider_arn       = string<br>          scopes             = list(string)<br>          grant_type         = optional(string)<br>          default_return_url = optional(string)<br>          custom_parameters  = optional(map(string))<br>        }))<br>      }))<br>    }))<br><br>    inline_function = optional(object({<br>      description  = string<br>      input_schema = string<br>    }))<br>  }))</pre> | `[]` | no |
+| <a name="input_tools"></a> [tools](#input\_tools) | Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and granting the IAM permission to invoke it: `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`, or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. An `inline_function` tool's actual logic lives entirely in the Lambda function at `handler_arn`, which you define outside this module — `processor` only forwards the tool call to it and relays its response back to the harness. | <pre>list(object({<br>    name = optional(string)<br>    type = string<br><br>    agentcore_gateway = optional(object({<br>      gateway_arn = string<br>      outbound_auth = optional(object({<br>        aws_iam = optional(bool)<br>        none    = optional(bool)<br>        oauth = optional(object({<br>          provider_arn       = string<br>          scopes             = list(string)<br>          grant_type         = optional(string)<br>          default_return_url = optional(string)<br>          custom_parameters  = optional(map(string))<br>        }))<br>      }))<br>    }))<br><br>    inline_function = optional(object({<br>      description  = string<br>      input_schema = string<br>      handler_arn  = string<br>    }))<br>  }))</pre> | `[]` | no |
 | <a name="input_whatsapp_api_version"></a> [whatsapp\_api\_version](#input\_whatsapp\_api\_version) | Graph API version used when calling the WhatsApp Cloud API to send replies. | `string` | `"v21.0"` | no |
 | <a name="input_whatsapp_app_secret"></a> [whatsapp\_app\_secret](#input\_whatsapp\_app\_secret) | App Secret of the Meta App (Developer Portal > App settings > Basic > App secret). Used to verify the HMAC-SHA256 signature (X-Hub-Signature-256) Meta attaches to every webhook POST, so forged requests to the public webhook URL are rejected before they can trigger a Bedrock invocation or a spoofed reply. | `string` | n/a | yes |
 | <a name="input_whatsapp_phone_number_id"></a> [whatsapp\_phone\_number\_id](#input\_whatsapp\_phone\_number\_id) | Phone number ID of the WhatsApp Business sender, from the Meta Developer Portal > WhatsApp > API Setup page. | `string` | n/a | yes |

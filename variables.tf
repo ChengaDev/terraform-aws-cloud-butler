@@ -158,7 +158,7 @@ variable "log_retention_in_days" {
 }
 
 variable "tools" {
-  description = "Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and, for `agentcore_gateway`, granting the IAM permission to invoke it."
+  description = "Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and granting the IAM permission to invoke it: `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`, or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. An `inline_function` tool's actual logic lives entirely in the Lambda function at `handler_arn`, which you define outside this module — `processor` only forwards the tool call to it and relays its response back to the harness."
   type = list(object({
     name = optional(string)
     type = string
@@ -181,6 +181,7 @@ variable "tools" {
     inline_function = optional(object({
       description  = string
       input_schema = string
+      handler_arn  = string
     }))
   }))
   default = []
@@ -201,6 +202,16 @@ variable "tools" {
       (t.type == "inline_function" ? t.inline_function != null : t.inline_function == null)
     ])
     error_message = "Each tool must set the config block matching its type, and only that one (e.g. type = \"agentcore_gateway\" requires the agentcore_gateway block and must leave inline_function unset)."
+  }
+
+  validation {
+    # `name` is optional generically (AWS auto-generates one if omitted),
+    # but inline_function tools need it: it's the key processor.py uses to
+    # route a tool call to the right handler_arn. Two inline_function
+    # entries sharing a name fail separately, at plan time, via Terraform's
+    # own duplicate-object-key error on the map built from this in main.tf.
+    condition     = alltrue([for t in var.tools : t.type != "inline_function" || t.name != null])
+    error_message = "inline_function tools must set `name` — it's used as the routing key to handler_arn."
   }
 }
 
