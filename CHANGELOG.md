@@ -19,9 +19,21 @@ follows [Semantic Versioning](https://semver.org/).
   least one tool of that type is declared. `inline_function`'s actual
   handler logic lives entirely in the Lambda at `handler_arn`, defined
   outside this module; `processor` is only given a routing table (tool name
-  -> `handler_arn`, via the new `INLINE_FUNCTION_HANDLERS` environment
-  variable) to forward the call to. Not yet consumed by any Lambda code —
-  that's the tool-call loop, tracked separately.
+  -> `handler_arn`, via the `INLINE_FUNCTION_HANDLERS` environment
+  variable) to forward the call to.
+- A tool-call loop in `processor.py`: when `invoke_harness` comes back with
+  `stopReason: tool_use`, `processor` synchronously invokes the
+  `inline_function` handler registered in `INLINE_FUNCTION_HANDLERS`
+  (`lambda:InvokeFunction`, `InvocationType=RequestResponse`), sends the
+  result back to `invoke_harness` as a `toolResult` alongside the
+  assistant's `toolUse` message, and repeats until a final text response or
+  a 5-iteration cap. `agentcore_gateway` tools need no client-side handling
+  — AgentCore executes those server-side inside a single `invoke_harness`
+  call. No real tool handlers are wired up by this module; that's left to
+  the module's consumer, same as `handler_arn` itself. Consumers deploying
+  this should give `processor_timeout` headroom, since a tool round trip
+  now chains a second Lambda's cold start + execution onto `processor`'s
+  own execution time.
 
 ### Changed
 
