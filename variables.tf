@@ -157,6 +157,64 @@ variable "log_retention_in_days" {
   default     = 14
 }
 
+variable "tools" {
+  description = "Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and granting the IAM permission to invoke it: `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`, or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. An `inline_function` tool's actual logic lives entirely in the Lambda function at `handler_arn`, which you define outside this module — `processor` only forwards the tool call to it and relays its response back to the harness."
+  type = list(object({
+    name = optional(string)
+    type = string
+
+    agentcore_gateway = optional(object({
+      gateway_arn = string
+      outbound_auth = optional(object({
+        aws_iam = optional(bool)
+        none    = optional(bool)
+        oauth = optional(object({
+          provider_arn       = string
+          scopes             = list(string)
+          grant_type         = optional(string)
+          default_return_url = optional(string)
+          custom_parameters  = optional(map(string))
+        }))
+      }))
+    }))
+
+    inline_function = optional(object({
+      description  = string
+      input_schema = string
+      handler_arn  = string
+    }))
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for t in var.tools : contains(["agentcore_gateway", "inline_function"], t.type)])
+    error_message = "Each tool's type must be one of: \"agentcore_gateway\", \"inline_function\"."
+  }
+
+  validation {
+    # The object type above makes each config block's own fields required,
+    # but can't express "exactly one of these two optional blocks is set,
+    # and it matches the sibling `type` field" — that cross-field invariant
+    # is enforced here instead.
+    condition = alltrue([
+      for t in var.tools :
+      (t.type == "agentcore_gateway" ? t.agentcore_gateway != null : t.agentcore_gateway == null) &&
+      (t.type == "inline_function" ? t.inline_function != null : t.inline_function == null)
+    ])
+    error_message = "Each tool must set the config block matching its type, and only that one (e.g. type = \"agentcore_gateway\" requires the agentcore_gateway block and must leave inline_function unset)."
+  }
+
+  validation {
+    # `name` is optional generically (AWS auto-generates one if omitted),
+    # but inline_function tools need it: it's the key processor.py uses to
+    # route a tool call to the right handler_arn. Two inline_function
+    # entries sharing a name fail separately, at plan time, via Terraform's
+    # own duplicate-object-key error on the map built from this in main.tf.
+    condition     = alltrue([for t in var.tools : t.type != "inline_function" || t.name != null])
+    error_message = "inline_function tools must set `name` — it's used as the routing key to handler_arn."
+  }
+}
+
 variable "tags" {
   description = "Additional resource tags merged into every resource created by this module."
   type        = map(string)

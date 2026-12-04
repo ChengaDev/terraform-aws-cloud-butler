@@ -14,6 +14,18 @@ provider "aws" {
   profile = var.aws_profile
 }
 
+##############################################
+# add_numbers — an example inline_function tool.
+#
+# Assumes a Lambda implementing the actual "add two numbers" logic already
+# exists elsewhere (its own Terraform, a separate repo, whatever) — this
+# module never builds or owns that logic, only its ARN. See var.tools.
+##############################################
+
+data "aws_lambda_function" "add_numbers" {
+  function_name = "add-numbers"
+}
+
 module "whatsapp_assistant" {
   source = "../.."
 
@@ -26,6 +38,22 @@ module "whatsapp_assistant" {
   allowed_phone_numbers    = var.allowed_phone_numbers
 
   bedrock_model_id = var.bedrock_model_id
+
+  tools = [
+    {
+      name = "add_numbers"
+      type = "inline_function"
+      inline_function = {
+        description = "Add two numbers together."
+        input_schema = jsonencode({
+          type       = "object"
+          properties = { a = { type = "number" }, b = { type = "number" } }
+          required   = ["a", "b"]
+        })
+        handler_arn = data.aws_lambda_function.add_numbers.arn
+      }
+    },
+  ]
 
   tags = {
     Environment = "personal"

@@ -14,6 +14,29 @@ locals {
   # string, which combined with this satisfies the harness_name pattern.
   harness_name = coalesce(var.bedrock_harness_name, replace(local.name_prefix, "-", "_"))
 
+  # Distinct gateway ARNs referenced by any agentcore_gateway entry in
+  # var.tools, used to scope the InvokeGatewayTools IAM statement below.
+  gateway_tool_arns = distinct([
+    for t in var.tools : t.agentcore_gateway.gateway_arn if t.type == "agentcore_gateway"
+  ])
+
+  # Distinct handler Lambda ARNs referenced by any inline_function entry in
+  # var.tools, used to scope the InvokeInlineFunctionHandlers IAM statement
+  # below (processor calls these directly — inline_function execution is
+  # client-side, there's no AWS-native mechanism for the harness to invoke
+  # them on its own).
+  inline_function_handler_arns = distinct([
+    for t in var.tools : t.inline_function.handler_arn if t.type == "inline_function"
+  ])
+
+  # Tool name -> handler Lambda ARN, so processor.py knows which Lambda to
+  # invoke for a given inline_function tool call. The module has no opinion
+  # on what any handler does — this is purely a routing table.
+  inline_function_handlers = jsonencode({
+    for t in var.tools : t.name => t.inline_function.handler_arn
+    if t.type == "inline_function"
+  })
+
   common_tags = merge(
     {
       "Project"   = "terraform-aws-cloud-butler"
@@ -229,6 +252,19 @@ data "aws_iam_policy_document" "processor_permissions" {
       values   = ["ssm.${data.aws_region.current.region}.amazonaws.com"]
     }
   }
+
+  # Grants InvokeFunction only when var.tools declares at least one
+  # inline_function entry, scoped to exactly the handler ARNs referenced.
+  # processor is the one that calls these directly — see var.tools.
+  dynamic "statement" {
+    for_each = length(local.inline_function_handler_arns) > 0 ? [1] : []
+    content {
+      sid       = "InvokeInlineFunctionHandlers"
+      effect    = "Allow"
+      actions   = ["lambda:InvokeFunction"]
+      resources = local.inline_function_handler_arns
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "processor_permissions" {
@@ -285,6 +321,9 @@ resource "aws_lambda_function" "processor" {
       PHONE_NUMBER_ID_PARAM = aws_ssm_parameter.whatsapp_phone_number_id.name
       WHATSAPP_API_VERSION  = var.whatsapp_api_version
       ALLOWED_PHONE_NUMBERS = join(",", var.allowed_phone_numbers)
+      # Tool name -> handler Lambda ARN, for routing inline_function tool
+      # calls. Unused until the tool-call loop lands (see var.tools).
+      INLINE_FUNCTION_HANDLERS = local.inline_function_handlers
     }
   }
 
@@ -412,15 +451,26 @@ data "aws_iam_policy_document" "bedrock_harness_permissions" {
   }
 
   # Managed memory (conversation history) is read and written by the harness
-  # itself via bedrock-agentcore calls (ListEvents, CreateEvent,
-  # RetrieveMemoryRecords, and others AWS does not document as a fixed,
-  # minimal list) — scoped to the service rather than an incomplete action
-  # list that would silently break memory continuity in production.
+  # itself via these 5 actions (AWS's own documented minimal list for
+  # AgentCore Memory). Resource scoping confirmed empirically against a real
+  # deployed harness: the managed memory resource's name is
+  # "${harness_name}-<10 random chars>", with no "harness_" prefix and no
+  # abbreviation of harness_name (contrary to what AWS's docs imply with
+  # "<agentNameAbbrv>") — at least for names well under the 40-character cap
+  # this module allows. The trailing wildcard absorbs that random suffix.
   statement {
-    sid       = "AgentCoreMemoryAccess"
-    effect    = "Allow"
-    actions   = ["bedrock-agentcore:*"]
-    resources = ["*"]
+    sid    = "AgentCoreMemoryAccess"
+    effect = "Allow"
+    actions = [
+      "bedrock-agentcore:CreateEvent",
+      "bedrock-agentcore:DeleteEvent",
+      "bedrock-agentcore:GetEvent",
+      "bedrock-agentcore:ListEvents",
+      "bedrock-agentcore:RetrieveMemoryRecords",
+    ]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:bedrock-agentcore:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:memory/${local.harness_name}*"
+    ]
   }
 
   # Anthropic models on Bedrock are delivered through AWS Marketplace under
@@ -432,6 +482,18 @@ data "aws_iam_policy_document" "bedrock_harness_permissions" {
     effect    = "Allow"
     actions   = ["aws-marketplace:ViewSubscriptions", "aws-marketplace:Subscribe"]
     resources = ["*"]
+  }
+
+  # Grants InvokeGateway only when var.tools declares at least one
+  # agentcore_gateway entry, scoped to exactly the gateway ARNs referenced.
+  dynamic "statement" {
+    for_each = length(local.gateway_tool_arns) > 0 ? [1] : []
+    content {
+      sid       = "InvokeGatewayTools"
+      effect    = "Allow"
+      actions   = ["bedrock-agentcore:InvokeGateway"]
+      resources = local.gateway_tool_arns
+    }
   }
 }
 
@@ -464,6 +526,53 @@ resource "aws_bedrockagentcore_harness" "this" {
   memory {
     managed_memory_configuration {
       event_expiry_duration = var.bedrock_memory_retention_days
+    }
+  }
+
+  # The module has no opinion on what any declared tool does — only on
+  # wiring its declaration and (for agentcore_gateway) the IAM permission to
+  # invoke it. See var.tools.
+  dynamic "tool" {
+    for_each = var.tools
+    content {
+      name = tool.value.name
+      type = tool.value.type
+
+      config {
+        dynamic "agentcore_gateway" {
+          for_each = tool.value.agentcore_gateway != null ? [tool.value.agentcore_gateway] : []
+          content {
+            gateway_arn = agentcore_gateway.value.gateway_arn
+
+            dynamic "outbound_auth" {
+              for_each = agentcore_gateway.value.outbound_auth != null ? [agentcore_gateway.value.outbound_auth] : []
+              content {
+                aws_iam = outbound_auth.value.aws_iam
+                none    = outbound_auth.value.none
+
+                dynamic "oauth" {
+                  for_each = outbound_auth.value.oauth != null ? [outbound_auth.value.oauth] : []
+                  content {
+                    provider_arn       = oauth.value.provider_arn
+                    scopes             = oauth.value.scopes
+                    grant_type         = oauth.value.grant_type
+                    default_return_url = oauth.value.default_return_url
+                    custom_parameters  = oauth.value.custom_parameters
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        dynamic "inline_function" {
+          for_each = tool.value.inline_function != null ? [tool.value.inline_function] : []
+          content {
+            description  = inline_function.value.description
+            input_schema = inline_function.value.input_schema
+          }
+        }
+      }
     }
   }
 

@@ -4,6 +4,49 @@ All notable changes to this module are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning
 follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A `tools` variable on the harness, supporting `agentcore_gateway`
+  (server-side, executed by AgentCore Gateway) and `inline_function`
+  (client-side, executed by `processor`) tool declarations. The module has
+  no opinion on what a tool does — only on wiring its declaration and
+  granting the IAM permission to invoke it:
+  `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`,
+  or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. Each
+  statement is scoped to exactly the ARNs referenced and added only when at
+  least one tool of that type is declared. `inline_function`'s actual
+  handler logic lives entirely in the Lambda at `handler_arn`, defined
+  outside this module; `processor` is only given a routing table (tool name
+  -> `handler_arn`, via the `INLINE_FUNCTION_HANDLERS` environment
+  variable) to forward the call to.
+- A tool-call loop in `processor.py`: when `invoke_harness` comes back with
+  `stopReason: tool_use`, `processor` synchronously invokes the
+  `inline_function` handler registered in `INLINE_FUNCTION_HANDLERS`
+  (`lambda:InvokeFunction`, `InvocationType=RequestResponse`), sends the
+  result back to `invoke_harness` as a `toolResult` alongside the
+  assistant's `toolUse` message, and repeats until a final text response or
+  a 5-iteration cap. `agentcore_gateway` tools need no client-side handling
+  — AgentCore executes those server-side inside a single `invoke_harness`
+  call. No real tool handlers are wired up by this module; that's left to
+  the module's consumer, same as `handler_arn` itself. Consumers deploying
+  this should give `processor_timeout` headroom, since a tool round trip
+  now chains a second Lambda's cold start + execution onto `processor`'s
+  own execution time.
+
+### Changed
+
+- Narrowed the harness execution role's `AgentCoreMemoryAccess` IAM
+  statement from `bedrock-agentcore:*` on `*` to the 5 actions AWS
+  documents as the minimal set for managed memory
+  (`CreateEvent`/`DeleteEvent`/`GetEvent`/`ListEvents`/`RetrieveMemoryRecords`),
+  scoped to `memory/${harness_name}*`. Confirmed empirically against a real
+  deployed harness that the managed memory resource's name is
+  `${harness_name}-<10 random chars>`, with no `harness_` prefix and no
+  abbreviation of `harness_name` — for names well under this module's
+  40-character cap.
+
 ## [1.0.0]
 
 Initial public release. Deployed and confirmed working end to end against
