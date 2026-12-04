@@ -53,6 +53,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The default prompts moved from inline heredocs into `prompts/assistant.md`
+  (system prompt) and `prompts/web_search.md` (web search guidance), read
+  with `file()`. `bedrock_agent_instructions` now defaults to `null`, which
+  means "use `prompts/assistant.md`". The default prompt text is
+  byte-for-byte unchanged, so existing deployments see no diff.
 - `processor` now prefixes each user message with today's UTC date
   (`[Today's date (UTC): YYYY-MM-DD]`), so time-relative questions and the
   searches they trigger aren't anchored to the model's training cutoff. The

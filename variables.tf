@@ -80,16 +80,9 @@ variable "bedrock_harness_name" {
 }
 
 variable "bedrock_agent_instructions" {
-  description = "System instructions that define the assistant's personality and response style."
+  description = "System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file(\"prompts/assistant.md\")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt."
   type        = string
-  default     = <<-EOT
-    You are a concise, practical personal assistant chatting with the user over WhatsApp.
-    Keep replies short and mobile-friendly: prefer a couple of short paragraphs or a brief
-    bullet list using a plain "-" for bullets. Never use markdown headers, bold/italic
-    asterisks, or code fences, since WhatsApp displays plain text only. Be direct, warm, and
-    helpful, get straight to useful information, and ask a brief clarifying question when a
-    request is ambiguous instead of guessing.
-  EOT
+  default     = null
 }
 
 variable "bedrock_memory_retention_days" {
@@ -221,7 +214,7 @@ variable "web_search" {
 
     - `include_domains` / `exclude_domains`: optional domain allow/deny lists (up to 100 each), applied to every search and hidden from the model.
     - `connector_version`: pinned connector version (>= 1.2.0 for domain filters).
-    - `instructions`: replaces the default search guidance appended to the system prompt.
+    - `instructions`: replaces the default search guidance appended to the system prompt (the module's `prompts/web_search.md`); e.g. `file("prompts/web_search.md")`.
   EOT
   type = object({
     enabled           = optional(bool, false)

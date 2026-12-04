@@ -34,18 +34,17 @@ locals {
   }
   web_search_parameter_values = length(local.web_search_domain_filter) > 0 ? jsonencode({ domainFilter = local.web_search_domain_filter }) : null
 
+  # Prompts live in prompts/*.md rather than inline heredocs, so they can be
+  # read and edited as plain text. Variable defaults can't call file(), so
+  # the variables default to null and fall back to the module's files here.
+  base_system_prompt = coalesce(var.bedrock_agent_instructions, file("${path.module}/prompts/assistant.md"))
+
   # Appended to the system prompt only when web search is enabled. Citing
   # sources is not just style: AWS's Web Search terms require the source
   # links returned with each result to be shown to end users.
-  web_search_default_instructions = <<-EOT
-    You can search the web with the websearch tool. Use it for anything time-sensitive or
-    that may have changed since your training: news, weather, prices, schedules, opening
-    hours, sports results, or any fact you are not sure about. Do not search for general
-    knowledge or casual conversation. Whenever your reply uses search results, end it with
-    the source links as plain URLs, one per line.
-  EOT
+  web_search_instructions = coalesce(var.web_search.instructions, file("${path.module}/prompts/web_search.md"))
 
-  system_prompt = local.web_search_enabled ? "${trimspace(var.bedrock_agent_instructions)}\n\n${trimspace(coalesce(var.web_search.instructions, local.web_search_default_instructions))}" : var.bedrock_agent_instructions
+  system_prompt = local.web_search_enabled ? "${trimspace(local.base_system_prompt)}\n\n${trimspace(local.web_search_instructions)}" : local.base_system_prompt
 
   # Distinct gateway ARNs referenced by any agentcore_gateway entry in
   # var.tools (plus the module's own web search gateway, when enabled), used
