@@ -215,6 +215,51 @@ variable "tools" {
   }
 }
 
+variable "web_search" {
+  description = <<-EOT
+    Opt-in web search, via AWS's managed AgentCore Web Search connector (an Amazon-operated index; queries are served inside AWS and never sent to a third-party search engine). When `enabled`, the module creates an AgentCore Gateway with a `web-search` connector target plus a gateway IAM role that can only call that connector, attaches it to the harness as a tool named `websearch`, and appends a short "when to search, and always cite sources" paragraph to the system prompt (override with `instructions`). Pricing: the first 5,000 queries per AWS account per month are free, then $7.00 per 1,000 (see README > AWS cost analysis). Only available in Regions that offer the connector (at the time of writing: us-east-1, us-east-2, us-west-2, eu-west-1, ap-southeast-2, ap-northeast-1).
+
+    - `include_domains` / `exclude_domains`: optional domain allow/deny lists (up to 100 each), applied to every search and hidden from the model.
+    - `connector_version`: pinned connector version (>= 1.2.0 for domain filters).
+    - `instructions`: replaces the default search guidance appended to the system prompt.
+  EOT
+  type = object({
+    enabled           = optional(bool, false)
+    include_domains   = optional(list(string), [])
+    exclude_domains   = optional(list(string), [])
+    connector_version = optional(string, "1.3.0")
+    instructions      = optional(string)
+  })
+  default = {}
+
+  validation {
+    condition     = length(var.web_search.include_domains) <= 100 && length(var.web_search.exclude_domains) <= 100
+    error_message = "include_domains and exclude_domains accept at most 100 domains each (the connector's limit)."
+  }
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.web_search.connector_version))
+    error_message = "connector_version must be a semantic version such as \"1.3.0\"."
+  }
+}
+
+variable "bedrock_max_iterations" {
+  description = "Maximum number of agent-loop iterations (model calls, each possibly followed by tool calls) the harness may run for a single message. Bounds how many billable tool calls — e.g. web searches — one message can trigger. AWS's own default, used before this variable existed, is 75."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.bedrock_max_iterations >= 1 && floor(var.bedrock_max_iterations) == var.bedrock_max_iterations
+    error_message = "Must be a whole number, at least 1."
+  }
+}
+
+variable "bedrock_allowed_tools" {
+  description = "Explicit `allowed_tools` for the harness, overriding the module's default. By default (null), whenever any tool is declared (`tools` or `web_search`), the harness is restricted to exactly those tools (`\"@<name>\"` each), which also keeps AgentCore's built-in shell and file tools away from the model; with no tools declared, AWS's own default applies. Set e.g. `[\"*\"]` to allow every configured and built-in tool."
+  type        = list(string)
+  default     = null
+}
+
 variable "tags" {
   description = "Additional resource tags merged into every resource created by this module."
   type        = map(string)

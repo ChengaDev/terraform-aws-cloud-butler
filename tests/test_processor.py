@@ -6,6 +6,7 @@ touch a real AWS account and need no credentials.
 Run with: python3 -m unittest discover -s tests -v
 """
 import json
+import datetime
 import os
 import sys
 import unittest
@@ -169,7 +170,25 @@ class ExecuteToolCallTests(unittest.TestCase):
         self.assertEqual(result["toolResult"]["status"], "error")
 
 
+class DateContextTests(unittest.TestCase):
+    def test_prefixes_message_with_todays_utc_date(self):
+        with patch.object(processor, "_today", return_value=datetime.date(2026, 12, 4)):
+            self.assertEqual(
+                processor._with_date_context("what's new?"),
+                "[Today's date (UTC): 2026-12-04]\nwhat's new?",
+            )
+
+    def test_today_is_a_utc_date(self):
+        self.assertEqual(processor._today(), datetime.datetime.now(datetime.timezone.utc).date())
+
+
 class RunConversationTests(unittest.TestCase):
+    def setUp(self):
+        # Pin the date so the expected first user message is deterministic.
+        patcher = patch.object(processor, "_today", return_value=datetime.date(2026, 12, 4))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_returns_text_directly_when_no_tool_use(self):
         with patch.object(
             processor, "_invoke_harness", return_value={"text": "hi!", "tool_uses": [], "stop_reason": "end_turn"}
@@ -177,7 +196,9 @@ class RunConversationTests(unittest.TestCase):
             result = processor._run_conversation("111", "hello")
 
         self.assertEqual(result, "hi!")
-        mock_invoke.assert_called_once_with("111", [{"role": "user", "content": [{"text": "hello"}]}])
+        mock_invoke.assert_called_once_with(
+            "111", [{"role": "user", "content": [{"text": "[Today's date (UTC): 2026-12-04]\nhello"}]}]
+        )
 
     def test_executes_a_tool_call_and_resumes_with_the_result(self):
         tool_use = {"toolUseId": "t1", "name": "add_numbers", "input": {"a": 1, "b": 2}}
@@ -197,7 +218,7 @@ class RunConversationTests(unittest.TestCase):
         self.assertEqual(
             second_call_messages,
             [
-                {"role": "user", "content": [{"text": "what's 1 + 2?"}]},
+                {"role": "user", "content": [{"text": "[Today's date (UTC): 2026-12-04]\nwhat's 1 + 2?"}]},
                 {
                     "role": "assistant",
                     "content": [{"toolUse": {"toolUseId": "t1", "name": "add_numbers", "input": {"a": 1, "b": 2}}}],

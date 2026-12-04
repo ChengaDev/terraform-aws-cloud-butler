@@ -52,3 +52,13 @@ output "ssm_parameter_names" {
     whatsapp_app_secret      = aws_ssm_parameter.whatsapp_app_secret.name
   }
 }
+
+output "web_search_gateway_arn" {
+  description = "ARN of the AgentCore Gateway serving the web search tool, or null when web_search is disabled."
+  value       = local.web_search_enabled ? aws_bedrockagentcore_gateway.web_search[0].gateway_arn : null
+}
+
+output "web_search_gateway_id" {
+  description = "ID of the AgentCore Gateway serving the web search tool, or null when web_search is disabled."
+  value       = local.web_search_enabled ? aws_bedrockagentcore_gateway.web_search[0].gateway_id : null
+}
