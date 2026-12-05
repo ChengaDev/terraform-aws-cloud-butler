@@ -23,16 +23,20 @@ locals {
   web_search_tool_name = "websearch"
 
   # Target-level domain filters, applied by the connector to every search and
-  # hidden from the model. Requires connector version >= 1.2.0. null (rather
-  # than an empty object) when no filter is configured, so the connector's
-  # defaults apply untouched.
+  # hidden from the model. Requires connector version >= 1.2.0.
   web_search_domain_filter = {
     for k, v in {
       include = var.web_search.include_domains
       exclude = var.web_search.exclude_domains
     } : k => v if length(v) > 0
   }
-  web_search_parameter_values = length(local.web_search_domain_filter) > 0 ? jsonencode({ domainFilter = local.web_search_domain_filter }) : null
+
+  # Always sent, as "{}" when there are no filters: CreateGatewayTarget
+  # rejects a connector configuration without parameterValues ("Connector
+  # configurations must not be empty"), even though the API marks the field
+  # optional. Confirmed against the live API; AWS stores and returns the
+  # empty object, so "{}" causes no perpetual diff.
+  web_search_parameter_values = length(local.web_search_domain_filter) > 0 ? jsonencode({ domainFilter = local.web_search_domain_filter }) : "{}"
 
   # Prompts live in prompts/*.md rather than inline heredocs, so they can be
   # read and edited as plain text. Variable defaults can't call file(), so
