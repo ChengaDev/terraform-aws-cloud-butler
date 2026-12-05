@@ -34,8 +34,54 @@ follows [Semantic Versioning](https://semver.org/).
   this should give `processor_timeout` headroom, since a tool round trip
   now chains a second Lambda's cold start + execution onto `processor`'s
   own execution time.
+- Opt-in web search (`web_search` variable), backed by AWS's managed
+  AgentCore Web Search connector. When enabled, the module creates an
+  AgentCore Gateway (MCP, `AWS_IAM` inbound auth) with a `web-search`
+  connector target pinned to version `1.3.0`, a gateway IAM role trusted
+  only by this account's gateways and allowed only
+  `bedrock-agentcore:InvokeWebSearch` on `tool/web-search.v1`, and attaches
+  the gateway to the harness as a tool named `websearch`. Optional
+  target-level domain allow/deny lists. Appends a "when to search, and
+  always cite sources" paragraph to the system prompt (overridable via
+  `web_search.instructions`). Off by default. Free for the first 5,000
+  queries per account per month, then $7.00 per 1,000.
+- `bedrock_max_iterations` (default `5`): caps the harness's agent loop per
+  message, bounding how many billable tool calls one message can trigger.
+- `bedrock_allowed_tools` (default `null`): explicit override for the
+  harness's `allowed_tools`.
+- `web_search_gateway_arn` and `web_search_gateway_id` outputs.
 
 ### Changed
+
+- The default prompts moved from inline heredocs into `prompts/assistant.md`
+  (system prompt) and `prompts/web_search.md` (web search guidance), read
+  with `file()`. `bedrock_agent_instructions` now defaults to `null`, which
+  means "use `prompts/assistant.md`".
+- The default system prompt was revised: reply in the user's language; use
+  WhatsApp's own formatting (`*bold*`, `_italic_`, `- ` lists) rather than
+  banning it outright, while still avoiding Markdown headers, `**`, tables
+  and `[text](url)` links; say "I don't know" rather than invent; and never
+  promise to act later (reminders, follow-ups) unless a tool can do it.
+  Existing deployments using the default get an in-place update of the
+  harness's system prompt.
+- A fixed note (`prompts/date_context.md`) is now always appended to the
+  system prompt, including custom ones, explaining the date line `processor`
+  adds to each message so the model uses it without repeating it.
+- `processor` now prefixes each user message with today's UTC date
+  (`[Today's date (UTC): YYYY-MM-DD]`), so time-relative questions and the
+  searches they trigger aren't anchored to the model's training cutoff. The
+  prefix is stored in the harness's managed memory along with the message.
+- The harness's `max_iterations` is now set explicitly (default `5`, via
+  `bedrock_max_iterations`) instead of inheriting AWS's default of `75`.
+  An in-place update on existing deployments.
+- Whenever any tool is declared (`tools` or `web_search`), the harness's
+  `allowed_tools` is restricted to exactly those tools (`"@<name>"` each),
+  instead of AWS's default, which also exposes built-in shell and file
+  read/write/edit tools. Requires every declared tool to have a `name`;
+  otherwise AWS's default still applies. With no tools declared, behavior
+  is unchanged.
+- The AWS provider requirement is now `>= 6.63, < 7.0` (was `~> 6.0`):
+  6.63 added `aws_bedrockagentcore_gateway_target`'s `mcp.connector` block.
 
 - Narrowed the harness execution role's `AgentCoreMemoryAccess` IAM
   statement from `bedrock-agentcore:*` on `*` to the 5 actions AWS

@@ -202,6 +202,85 @@ tools = [
 
 See the `tools` input below for the full shape of both types.
 
+Whenever any tool is declared (here or via `web_search` below), the harness
+is restricted to exactly the declared tools (`allowed_tools = ["@<name>", ...]`),
+so AgentCore's built-in shell and file tools — which it otherwise enables by
+default — are never offered to the model. Override with
+`bedrock_allowed_tools` if you need something else. `bedrock_max_iterations`
+(default `5`) caps how many model/tool rounds a single message can trigger.
+
+### Prompts
+
+The assistant's prompts live as plain-text files in [`prompts/`](./prompts),
+and the harness's system prompt is assembled from them in this order:
+
+1. `assistant.md`: the system prompt itself (personality, language, WhatsApp
+   formatting rules). Replaceable via `bedrock_agent_instructions`.
+2. `web_search.md`: when and how to search, and to always cite sources. Only
+   when `web_search` is enabled. Replaceable via `web_search.instructions`.
+3. `date_context.md`: a short fixed note explaining the
+   `[Today's date (UTC): YYYY-MM-DD]` line `processor` adds in front of every
+   user message, so the model uses it but never repeats it. Always included
+   and not replaceable, since it has to match what `processor` sends.
+
+Each file is sent to the model verbatim, so any Markdown syntax in it becomes
+part of the prompt too.
+
+To use your own prompts, keep them as files in your root configuration and
+pass them in with `file()`:
+
+```hcl
+module "whatsapp_assistant" {
+  source = "github.com/ChengaDev/terraform-aws-cloud-butler"
+
+  # ... other variables ...
+
+  bedrock_agent_instructions = file("${path.root}/prompts/assistant.md")
+
+  web_search = {
+    enabled      = true
+    instructions = file("${path.root}/prompts/web_search.md")
+  }
+}
+```
+
+### Web search
+
+Web search is built in and opt-in. It uses AWS's managed
+[AgentCore Web Search](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-connector-web-search-tool.html)
+connector: an Amazon-operated index, so there's no third-party API key to
+manage and queries never leave AWS.
+
+```hcl
+module "whatsapp_assistant" {
+  source = "github.com/ChengaDev/terraform-aws-cloud-butler"
+
+  # ... other variables ...
+
+  web_search = {
+    enabled = true
+
+    # Optional, applied to every search and hidden from the model:
+    # include_domains = ["wikipedia.org", "bbc.com"]
+    # exclude_domains = ["example-spam.com"]
+  }
+}
+```
+
+When enabled, the module creates an AgentCore Gateway with a `web-search`
+connector target, plus a gateway IAM role that can only call that connector,
+and attaches it to the harness as a tool named `websearch`. It also appends
+a short paragraph to the system prompt telling the model when to search and
+to always end search-based answers with the source links — AWS's Web Search
+terms require those links to be shown to end users (replace the paragraph
+with `web_search.instructions`). Each message is also prefixed with today's
+UTC date so "latest"/"today" questions search for the right thing.
+
+The first 5,000 queries per AWS account per month are free, then $7.00 per
+1,000 (see [AWS cost analysis](#aws-cost-analysis)). The connector is only
+offered in some Regions (at the time of writing: `us-east-1`, `us-east-2`,
+`us-west-2`, `eu-west-1`, `ap-southeast-2`, `ap-northeast-1`).
+
 A full runnable example lives in [`examples/complete`](./examples/complete).
 
 ```bash
@@ -260,7 +339,7 @@ terraform-docs -c .terraform-docs.yml .
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.5.0 |
 | <a name="requirement_archive"></a> [archive](#requirement\_archive) | ~> 2.4 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.63, < 7.0 |
 
 ## Resources
 
@@ -271,6 +350,8 @@ terraform-docs -c .terraform-docs.yml .
 | [aws_apigatewayv2_route.get_webhook](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/apigatewayv2_route) | resource |
 | [aws_apigatewayv2_route.post_webhook](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/apigatewayv2_route) | resource |
 | [aws_apigatewayv2_stage.default](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/apigatewayv2_stage) | resource |
+| [aws_bedrockagentcore_gateway.web_search](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_gateway) | resource |
+| [aws_bedrockagentcore_gateway_target.web_search](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_gateway_target) | resource |
 | [aws_bedrockagentcore_harness.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_harness) | resource |
 | [aws_cloudwatch_log_group.api_gateway](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_log_group.processor](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
@@ -278,9 +359,11 @@ terraform-docs -c .terraform-docs.yml .
 | [aws_iam_role.bedrock_harness](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.processor](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.receiver](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role.web_search_gateway](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role_policy.bedrock_harness_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.processor_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.receiver_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.web_search_gateway_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy_attachment.processor_basic_logs](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_role_policy_attachment.receiver_basic_logs](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_lambda_function.processor](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/lambda_function) | resource |
@@ -298,6 +381,8 @@ terraform-docs -c .terraform-docs.yml .
 | [aws_iam_policy_document.lambda_assume_role](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.processor_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_iam_policy_document.receiver_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.web_search_gateway_assume_role](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.web_search_gateway_permissions](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
 | [aws_region.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/region) | data source |
 
@@ -308,8 +393,10 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_allowed_phone_numbers"></a> [allowed\_phone\_numbers](#input\_allowed\_phone\_numbers) | Allow-list of sender phone numbers, in E.164 format without a leading '+' (e.g. ["15551234567"]), permitted to use the assistant. Messages from any other number are silently dropped by the processor Lambda. | `list(string)` | n/a | yes |
 | <a name="input_api_throttling_burst_limit"></a> [api\_throttling\_burst\_limit](#input\_api\_throttling\_burst\_limit) | Maximum burst of concurrent requests the webhook's API Gateway stage accepts before throttling (HTTP 429) the excess. This is the first line of defense in front of receiver, capping request volume before it can turn into Lambda invocations or Bedrock cost downstream. AWS's own account-wide default (in the thousands) applies if this were unset; this module sets an explicit, much lower default suited to personal-scale traffic. | `number` | `20` | no |
 | <a name="input_api_throttling_rate_limit"></a> [api\_throttling\_rate\_limit](#input\_api\_throttling\_rate\_limit) | Steady-state requests per second the webhook's API Gateway stage accepts before throttling the excess. See api\_throttling\_burst\_limit for why this has an explicit, low default rather than inheriting AWS's account-wide default. | `number` | `10` | no |
-| <a name="input_bedrock_agent_instructions"></a> [bedrock\_agent\_instructions](#input\_bedrock\_agent\_instructions) | System instructions that define the assistant's personality and response style. | `string` | `"You are a concise, practical personal assistant chatting with the user over WhatsApp.\nKeep replies short and mobile-friendly: prefer a couple of short paragraphs or a brief\nbullet list using a plain \"-\" for bullets. Never use markdown headers, bold/italic\nasterisks, or code fences, since WhatsApp displays plain text only. Be direct, warm, and\nhelpful, get straight to useful information, and ask a brief clarifying question when a\nrequest is ambiguous instead of guessing.\n"` | no |
+| <a name="input_bedrock_agent_instructions"></a> [bedrock\_agent\_instructions](#input\_bedrock\_agent\_instructions) | System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file("prompts/assistant.md")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt. The module always appends a short fixed note (`prompts/date_context.md`) explaining the date line `processor` adds to each message, plus the web search guidance when `web_search` is enabled. | `string` | `null` | no |
+| <a name="input_bedrock_allowed_tools"></a> [bedrock\_allowed\_tools](#input\_bedrock\_allowed\_tools) | Explicit `allowed_tools` for the harness, overriding the module's default. By default (null), whenever any tool is declared (`tools` or `web_search`), the harness is restricted to exactly those tools (`"@<name>"` each), which also keeps AgentCore's built-in shell and file tools away from the model; with no tools declared, AWS's own default applies. Set e.g. `["*"]` to allow every configured and built-in tool. | `list(string)` | `null` | no |
 | <a name="input_bedrock_harness_name"></a> [bedrock\_harness\_name](#input\_bedrock\_harness\_name) | Name of the Bedrock AgentCore harness. Must start with a letter and contain only letters, digits, and underscores (AWS's harness naming rule) — defaults to `name` with hyphens replaced by underscores. | `string` | `null` | no |
+| <a name="input_bedrock_max_iterations"></a> [bedrock\_max\_iterations](#input\_bedrock\_max\_iterations) | Maximum number of agent-loop iterations (model calls, each possibly followed by tool calls) the harness may run for a single message. Bounds how many billable tool calls — e.g. web searches — one message can trigger. AWS's own default, used before this variable existed, is 75. | `number` | `5` | no |
 | <a name="input_bedrock_memory_retention_days"></a> [bedrock\_memory\_retention\_days](#input\_bedrock\_memory\_retention\_days) | How many days a WhatsApp conversation's memory (keyed by the sender's phone number as the AgentCore actor ID) is retained before it expires. AWS requires a value between 7 and 365. | `number` | `30` | no |
 | <a name="input_bedrock_model_id"></a> [bedrock\_model\_id](#input\_bedrock\_model\_id) | Bedrock model ID used by the agent. Recent Claude models require a cross-region inference profile ID (the "us." prefix, e.g. "us.anthropic.claude-haiku-4-5-20251001-v1:0") rather than the bare on-demand model ID — using the bare ID fails at invocation time with "on-demand throughput isn't supported." The model also needs three one-time account setup steps, done once per AWS account: (1) enable it under Bedrock console > Model access, (2) submit Anthropic's one-time use-case-details form (shown on the model's page in the Bedrock console catalog if not yet done), (3) verify it isn't end-of-life — check Bedrock console > Model catalog for its lifecycle status, since model availability changes over time and an EOL model fails at invocation with a clear error. | `string` | `"us.anthropic.claude-haiku-4-5-20251001-v1:0"` | no |
 | <a name="input_enable_lambda_logging"></a> [enable\_lambda\_logging](#input\_enable\_lambda\_logging) | Whether to create CloudWatch Log Groups for the receiver and processor Lambda functions and grant them permission to write to CloudWatch Logs. Set to false to opt the two functions out of logging entirely (e.g. to avoid ever writing message-related data to CloudWatch); API Gateway access logging is unaffected by this flag. | `bool` | `true` | no |
@@ -322,6 +409,7 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_receiver_timeout"></a> [receiver\_timeout](#input\_receiver\_timeout) | Timeout, in seconds, for the receiver Lambda function. Kept short since it only verifies the request and fires an asynchronous invocation. | `number` | `10` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Additional resource tags merged into every resource created by this module. | `map(string)` | `{}` | no |
 | <a name="input_tools"></a> [tools](#input\_tools) | Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and granting the IAM permission to invoke it: `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`, or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. An `inline_function` tool's actual logic lives entirely in the Lambda function at `handler_arn`, which you define outside this module — `processor` only forwards the tool call to it and relays its response back to the harness. | <pre>list(object({<br/>    name = optional(string)<br/>    type = string<br/><br/>    agentcore_gateway = optional(object({<br/>      gateway_arn = string<br/>      outbound_auth = optional(object({<br/>        aws_iam = optional(bool)<br/>        none    = optional(bool)<br/>        oauth = optional(object({<br/>          provider_arn       = string<br/>          scopes             = list(string)<br/>          grant_type         = optional(string)<br/>          default_return_url = optional(string)<br/>          custom_parameters  = optional(map(string))<br/>        }))<br/>      }))<br/>    }))<br/><br/>    inline_function = optional(object({<br/>      description  = string<br/>      input_schema = string<br/>      handler_arn  = string<br/>    }))<br/>  }))</pre> | `[]` | no |
+| <a name="input_web_search"></a> [web\_search](#input\_web\_search) | Opt-in web search, via AWS's managed AgentCore Web Search connector (an Amazon-operated index; queries are served inside AWS and never sent to a third-party search engine). When `enabled`, the module creates an AgentCore Gateway with a `web-search` connector target plus a gateway IAM role that can only call that connector, attaches it to the harness as a tool named `websearch`, and appends a short "when to search, and always cite sources" paragraph to the system prompt (override with `instructions`). Pricing: the first 5,000 queries per AWS account per month are free, then $7.00 per 1,000 (see README > AWS cost analysis). Only available in Regions that offer the connector (at the time of writing: us-east-1, us-east-2, us-west-2, eu-west-1, ap-southeast-2, ap-northeast-1).<br/><br/>- `include_domains` / `exclude_domains`: optional domain allow/deny lists (up to 100 each), applied to every search and hidden from the model.<br/>- `connector_version`: pinned connector version (>= 1.2.0 for domain filters).<br/>- `instructions`: replaces the default search guidance appended to the system prompt (the module's `prompts/web_search.md`); e.g. `file("prompts/web_search.md")`. | <pre>object({<br/>    enabled           = optional(bool, false)<br/>    include_domains   = optional(list(string), [])<br/>    exclude_domains   = optional(list(string), [])<br/>    connector_version = optional(string, "1.3.0")<br/>    instructions      = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_whatsapp_api_version"></a> [whatsapp\_api\_version](#input\_whatsapp\_api\_version) | Graph API version used when calling the WhatsApp Cloud API to send replies. | `string` | `"v21.0"` | no |
 | <a name="input_whatsapp_app_secret"></a> [whatsapp\_app\_secret](#input\_whatsapp\_app\_secret) | App Secret of the Meta App (Developer Portal > App settings > Basic > App secret). Used to verify the HMAC-SHA256 signature (X-Hub-Signature-256) Meta attaches to every webhook POST, so forged requests to the public webhook URL are rejected before they can trigger a Bedrock invocation or a spoofed reply. | `string` | n/a | yes |
 | <a name="input_whatsapp_phone_number_id"></a> [whatsapp\_phone\_number\_id](#input\_whatsapp\_phone\_number\_id) | Phone number ID of the WhatsApp Business sender, from the Meta Developer Portal > WhatsApp > API Setup page. | `string` | n/a | yes |
@@ -341,6 +429,8 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="output_receiver_lambda_function_arn"></a> [receiver\_lambda\_function\_arn](#output\_receiver\_lambda\_function\_arn) | ARN of the receiver Lambda function. |
 | <a name="output_receiver_lambda_function_name"></a> [receiver\_lambda\_function\_name](#output\_receiver\_lambda\_function\_name) | Name of the receiver Lambda function. |
 | <a name="output_ssm_parameter_names"></a> [ssm\_parameter\_names](#output\_ssm\_parameter\_names) | Names of the SSM SecureString parameters created for the Meta credentials. |
+| <a name="output_web_search_gateway_arn"></a> [web\_search\_gateway\_arn](#output\_web\_search\_gateway\_arn) | ARN of the AgentCore Gateway serving the web search tool, or null when web\_search is disabled. |
+| <a name="output_web_search_gateway_id"></a> [web\_search\_gateway\_id](#output\_web\_search\_gateway\_id) | ID of the AgentCore Gateway serving the web search tool, or null when web\_search is disabled. |
 | <a name="output_webhook_url"></a> [webhook\_url](#output\_webhook\_url) | Public HTTPS webhook URL to configure as the Callback URL in the Meta Developer Portal (WhatsApp > Configuration). |
 <!-- END_TF_DOCS -->
 
@@ -465,6 +555,7 @@ texting an assistant occasionally):
 | **API Gateway (HTTP API)** | 1M requests, first 12 months | A few hundred requests/month | **$0.00** |
 | **SSM Parameter Store** (Standard `SecureString`) | Standard parameters are always free | 4 parameters, low read rate | **$0.00** |
 | **CloudWatch Logs** | 5 GB ingestion + 5 GB storage, always free | Well under 1 GB/month at personal scale | **$0.00** |
+| **AgentCore Web Search** (only with `web_search.enabled`) | First 5,000 queries/month free per account, **not time-limited**; then $7.00 per 1,000. Gateway calls are $0.005 per 1,000 | A few searches a day | **$0.00** |
 | **Amazon Bedrock AgentCore** (Claude Haiku 4.5, on-demand, + managed memory) | No free tier — billed per input/output token, plus AgentCore's own consumption-based charges for memory storage/retrieval | ~50 short conversational exchanges/month, a few hundred tokens each | **≈ $0.05–$0.50/month** |
 
 **Bottom line:** the entire serverless plumbing (API Gateway, Lambda, SSM,
@@ -535,6 +626,12 @@ worth knowing if you destroy and recreate:
   memory continuity silently rather than loudly. It's scoped to that one
   role only, not to `receiver` or `processor`.
 
+- With `web_search` enabled, the web search Gateway uses `AWS_IAM` inbound
+  auth, so only SigV4-signed callers with `bedrock-agentcore:InvokeGateway`
+  on it — the harness execution role, scoped to that gateway ARN — can use
+  it. The Gateway's own role is trusted only by this account's gateways and
+  may only call `bedrock-agentcore:InvokeWebSearch` on the AWS-owned
+  `tool/web-search.v1` resource.
 - Cost/abuse is bounded, not just access: `processor_reserved_concurrent_executions`
   (default `5`) caps how many simultaneous Bedrock AgentCore calls a burst of
   messages can generate, and `api_throttling_burst_limit`/`api_throttling_rate_limit`

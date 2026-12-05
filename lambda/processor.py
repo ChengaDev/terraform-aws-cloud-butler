@@ -28,6 +28,7 @@ Cloud API webhook payload as the event. Responsible for:
 Only the Python 3.12 standard library and boto3 (bundled with the Lambda
 runtime) are used — no third-party dependencies, no build step.
 """
+import datetime
 import hashlib
 import json
 import logging
@@ -205,13 +206,29 @@ def _execute_tool_call(tool_use):
     return {"toolResult": {"toolUseId": tool_use_id, "content": [{"json": payload}], "status": "success"}}
 
 
+def _today():
+    """Today's date in UTC (a seam for tests)."""
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def _with_date_context(text):
+    """Prefix the user's message with today's date. The model has no clock
+    of its own, so without this, "latest"/"today"/"this week" questions --
+    and the web searches they trigger -- are anchored to whenever its
+    training data ends. The prefix is sent as part of the user turn (and so
+    lands in the harness's managed memory with it) because the system prompt
+    is fixed at `terraform apply` time and can't carry a live date. UTC,
+    since the Lambda has no notion of the user's own timezone."""
+    return f"[Today's date (UTC): {_today().isoformat()}]\n{text}"
+
+
 def _run_conversation(sender, text):
     """Run the tool-call loop for one inbound message: invoke the harness,
     and for as long as it comes back asking for an inline_function tool
     call, execute the matching handler and send the result back for the
     model to resume -- until it produces a final text response or
     MAX_TOOL_ITERATIONS is hit."""
-    messages = [{"role": "user", "content": [{"text": text}]}]
+    messages = [{"role": "user", "content": [{"text": _with_date_context(text)}]}]
 
     for _ in range(MAX_TOOL_ITERATIONS):
         result = _invoke_harness(sender, messages)
