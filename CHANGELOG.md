@@ -56,8 +56,17 @@ follows [Semantic Versioning](https://semver.org/).
 - The default prompts moved from inline heredocs into `prompts/assistant.md`
   (system prompt) and `prompts/web_search.md` (web search guidance), read
   with `file()`. `bedrock_agent_instructions` now defaults to `null`, which
-  means "use `prompts/assistant.md`". The default prompt text is
-  byte-for-byte unchanged, so existing deployments see no diff.
+  means "use `prompts/assistant.md`".
+- The default system prompt was revised: reply in the user's language; use
+  WhatsApp's own formatting (`*bold*`, `_italic_`, `- ` lists) rather than
+  banning it outright, while still avoiding Markdown headers, `**`, tables
+  and `[text](url)` links; say "I don't know" rather than invent; and never
+  promise to act later (reminders, follow-ups) unless a tool can do it.
+  Existing deployments using the default get an in-place update of the
+  harness's system prompt.
+- A fixed note (`prompts/date_context.md`) is now always appended to the
+  system prompt, including custom ones, explaining the date line `processor`
+  adds to each message so the model uses it without repeating it.
 - `processor` now prefixes each user message with today's UTC date
   (`[Today's date (UTC): YYYY-MM-DD]`), so time-relative questions and the
   searches they trigger aren't anchored to the model's training cutoff. The

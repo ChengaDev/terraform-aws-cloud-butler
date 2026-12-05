@@ -211,10 +211,20 @@ default — are never offered to the model. Override with
 
 ### Prompts
 
-The assistant's prompts live as plain-text files in [`prompts/`](./prompts):
-`assistant.md` is the system prompt, and `web_search.md` is the search
-guidance appended to it when `web_search` is enabled. Each file is sent to the
-model verbatim, so any Markdown syntax in it becomes part of the prompt too.
+The assistant's prompts live as plain-text files in [`prompts/`](./prompts),
+and the harness's system prompt is assembled from them in this order:
+
+1. `assistant.md`: the system prompt itself (personality, language, WhatsApp
+   formatting rules). Replaceable via `bedrock_agent_instructions`.
+2. `web_search.md`: when and how to search, and to always cite sources. Only
+   when `web_search` is enabled. Replaceable via `web_search.instructions`.
+3. `date_context.md`: a short fixed note explaining the
+   `[Today's date (UTC): YYYY-MM-DD]` line `processor` adds in front of every
+   user message, so the model uses it but never repeats it. Always included
+   and not replaceable, since it has to match what `processor` sends.
+
+Each file is sent to the model verbatim, so any Markdown syntax in it becomes
+part of the prompt too.
 
 To use your own prompts, keep them as files in your root configuration and
 pass them in with `file()`:
@@ -383,7 +393,7 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_allowed_phone_numbers"></a> [allowed\_phone\_numbers](#input\_allowed\_phone\_numbers) | Allow-list of sender phone numbers, in E.164 format without a leading '+' (e.g. ["15551234567"]), permitted to use the assistant. Messages from any other number are silently dropped by the processor Lambda. | `list(string)` | n/a | yes |
 | <a name="input_api_throttling_burst_limit"></a> [api\_throttling\_burst\_limit](#input\_api\_throttling\_burst\_limit) | Maximum burst of concurrent requests the webhook's API Gateway stage accepts before throttling (HTTP 429) the excess. This is the first line of defense in front of receiver, capping request volume before it can turn into Lambda invocations or Bedrock cost downstream. AWS's own account-wide default (in the thousands) applies if this were unset; this module sets an explicit, much lower default suited to personal-scale traffic. | `number` | `20` | no |
 | <a name="input_api_throttling_rate_limit"></a> [api\_throttling\_rate\_limit](#input\_api\_throttling\_rate\_limit) | Steady-state requests per second the webhook's API Gateway stage accepts before throttling the excess. See api\_throttling\_burst\_limit for why this has an explicit, low default rather than inheriting AWS's account-wide default. | `number` | `10` | no |
-| <a name="input_bedrock_agent_instructions"></a> [bedrock\_agent\_instructions](#input\_bedrock\_agent\_instructions) | System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file("prompts/assistant.md")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt. | `string` | `null` | no |
+| <a name="input_bedrock_agent_instructions"></a> [bedrock\_agent\_instructions](#input\_bedrock\_agent\_instructions) | System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file("prompts/assistant.md")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt. The module always appends a short fixed note (`prompts/date_context.md`) explaining the date line `processor` adds to each message, plus the web search guidance when `web_search` is enabled. | `string` | `null` | no |
 | <a name="input_bedrock_allowed_tools"></a> [bedrock\_allowed\_tools](#input\_bedrock\_allowed\_tools) | Explicit `allowed_tools` for the harness, overriding the module's default. By default (null), whenever any tool is declared (`tools` or `web_search`), the harness is restricted to exactly those tools (`"@<name>"` each), which also keeps AgentCore's built-in shell and file tools away from the model; with no tools declared, AWS's own default applies. Set e.g. `["*"]` to allow every configured and built-in tool. | `list(string)` | `null` | no |
 | <a name="input_bedrock_harness_name"></a> [bedrock\_harness\_name](#input\_bedrock\_harness\_name) | Name of the Bedrock AgentCore harness. Must start with a letter and contain only letters, digits, and underscores (AWS's harness naming rule) — defaults to `name` with hyphens replaced by underscores. | `string` | `null` | no |
 | <a name="input_bedrock_max_iterations"></a> [bedrock\_max\_iterations](#input\_bedrock\_max\_iterations) | Maximum number of agent-loop iterations (model calls, each possibly followed by tool calls) the harness may run for a single message. Bounds how many billable tool calls — e.g. web searches — one message can trigger. AWS's own default, used before this variable existed, is 75. | `number` | `5` | no |

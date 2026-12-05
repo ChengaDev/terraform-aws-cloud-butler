@@ -80,7 +80,7 @@ variable "bedrock_harness_name" {
 }
 
 variable "bedrock_agent_instructions" {
-  description = "System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file(\"prompts/assistant.md\")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt."
+  description = "System instructions that define the assistant's personality and response style. Defaults (null) to the module's own `prompts/assistant.md`. To keep your own prompt in a file, pass e.g. `file(\"prompts/assistant.md\")`. The text is sent to the model verbatim, so anything in the file — including Markdown syntax — is part of the prompt. The module always appends a short fixed note (`prompts/date_context.md`) explaining the date line `processor` adds to each message, plus the web search guidance when `web_search` is enabled."
   type        = string
   default     = null
 }

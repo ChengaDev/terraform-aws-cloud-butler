@@ -44,7 +44,17 @@ locals {
   # links returned with each result to be shown to end users.
   web_search_instructions = coalesce(var.web_search.instructions, file("${path.module}/prompts/web_search.md"))
 
-  system_prompt = local.web_search_enabled ? "${trimspace(local.base_system_prompt)}\n\n${trimspace(local.web_search_instructions)}" : local.base_system_prompt
+  # Always appended, and deliberately not overridable: it explains the date
+  # line processor.py prefixes to every user message, so it must stay in
+  # step with that code (tests/test_processor.py checks they match) rather
+  # than depend on a consumer's custom prompt mentioning it.
+  date_context_instructions = file("${path.module}/prompts/date_context.md")
+
+  system_prompt = join("\n\n", compact([
+    trimspace(local.base_system_prompt),
+    local.web_search_enabled ? trimspace(local.web_search_instructions) : "",
+    trimspace(local.date_context_instructions),
+  ]))
 
   # Distinct gateway ARNs referenced by any agentcore_gateway entry in
   # var.tools (plus the module's own web search gateway, when enabled), used

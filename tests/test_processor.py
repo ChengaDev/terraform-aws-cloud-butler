@@ -178,6 +178,18 @@ class DateContextTests(unittest.TestCase):
                 "[Today's date (UTC): 2026-12-04]\nwhat's new?",
             )
 
+    def test_system_prompt_note_describes_the_same_prefix(self):
+        # prompts/date_context.md (always appended to the system prompt by
+        # main.tf) tells the model what this line is and not to repeat it.
+        # If the prefix format changes here, that note must change with it.
+        note_path = os.path.join(os.path.dirname(__file__), "..", "prompts", "date_context.md")
+        with open(note_path, encoding="utf-8") as f:
+            note = f.read()
+        with patch.object(processor, "_today", return_value=datetime.date(2026, 12, 4)):
+            label = processor._with_date_context("x").split("2026-12-04")[0]
+        self.assertEqual(label, "[Today's date (UTC): ")
+        self.assertIn(label, note)
+
     def test_today_is_a_utc_date(self):
         self.assertEqual(processor._today(), datetime.datetime.now(datetime.timezone.utc).date())
 
