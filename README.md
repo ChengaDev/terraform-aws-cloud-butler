@@ -219,9 +219,11 @@ and the harness's system prompt is assembled from them in this order:
 2. `web_search.md`: when and how to search, and to always cite sources. Only
    when `web_search` is enabled. Replaceable via `web_search.instructions`.
 3. `date_context.md`: a short fixed note explaining the
-   `[Today's date (UTC): YYYY-MM-DD]` line `processor` adds in front of every
-   user message, so the model uses it but never repeats it. Always included
-   and not replaceable, since it has to match what `processor` sends.
+   `[Current time (<timezone>): YYYY-MM-DD HH:MM, <weekday>]` line `processor`
+   adds in front of every user message, so the model uses it but never
+   repeats it. Always included and not replaceable, since it has to match
+   what `processor` sends. Set `timezone` (e.g. `"Asia/Jerusalem"`) so the
+   line shows the user's local time rather than UTC.
 
 Each file is sent to the model verbatim, so any Markdown syntax in it becomes
 part of the prompt too.
@@ -273,8 +275,9 @@ and attaches it to the harness as a tool named `websearch`. It also appends
 a short paragraph to the system prompt telling the model when to search and
 to always end search-based answers with the source links — AWS's Web Search
 terms require those links to be shown to end users (replace the paragraph
-with `web_search.instructions`). Each message is also prefixed with today's
-UTC date so "latest"/"today" questions search for the right thing.
+with `web_search.instructions`). Each message is also prefixed with the
+current date and time in `timezone`, so "latest"/"today"/"tomorrow" questions
+search for the right day.
 
 The first 5,000 queries per AWS account per month are free, then $7.00 per
 1,000 (see [AWS cost analysis](#aws-cost-analysis)). The connector is only
@@ -408,6 +411,7 @@ terraform-docs -c .terraform-docs.yml .
 | <a name="input_receiver_memory_size"></a> [receiver\_memory\_size](#input\_receiver\_memory\_size) | Memory, in MB, allocated to the receiver Lambda function. | `number` | `128` | no |
 | <a name="input_receiver_timeout"></a> [receiver\_timeout](#input\_receiver\_timeout) | Timeout, in seconds, for the receiver Lambda function. Kept short since it only verifies the request and fires an asynchronous invocation. | `number` | `10` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Additional resource tags merged into every resource created by this module. | `map(string)` | `{}` | no |
+| <a name="input_timezone"></a> [timezone](#input\_timezone) | IANA time zone name (e.g. "Asia/Jerusalem", "America/New\_York") of the assistant's user(s). `processor` prefixes every message with the current date, time and weekday in this zone, so "today"/"tomorrow" follow the user's clock rather than UTC's (which differ around midnight). If the zone can't be loaded in the Lambda environment, `processor` falls back to UTC, labelled as such, and logs a warning. | `string` | `"UTC"` | no |
 | <a name="input_tools"></a> [tools](#input\_tools) | Tools to attach to the Bedrock AgentCore harness. Each entry's `type` selects which of `agentcore_gateway` (server-side, executed by AgentCore Gateway) or `inline_function` (client-side, executed by the processor Lambda) must be set. The module has no opinion on what a tool does — only on declaring it and granting the IAM permission to invoke it: `bedrock-agentcore:InvokeGateway` on `agentcore_gateway`'s `gateway_arn`, or `lambda:InvokeFunction` on `inline_function`'s `handler_arn`. An `inline_function` tool's actual logic lives entirely in the Lambda function at `handler_arn`, which you define outside this module — `processor` only forwards the tool call to it and relays its response back to the harness. | <pre>list(object({<br/>    name = optional(string)<br/>    type = string<br/><br/>    agentcore_gateway = optional(object({<br/>      gateway_arn = string<br/>      outbound_auth = optional(object({<br/>        aws_iam = optional(bool)<br/>        none    = optional(bool)<br/>        oauth = optional(object({<br/>          provider_arn       = string<br/>          scopes             = list(string)<br/>          grant_type         = optional(string)<br/>          default_return_url = optional(string)<br/>          custom_parameters  = optional(map(string))<br/>        }))<br/>      }))<br/>    }))<br/><br/>    inline_function = optional(object({<br/>      description  = string<br/>      input_schema = string<br/>      handler_arn  = string<br/>    }))<br/>  }))</pre> | `[]` | no |
 | <a name="input_web_search"></a> [web\_search](#input\_web\_search) | Opt-in web search, via AWS's managed AgentCore Web Search connector (an Amazon-operated index; queries are served inside AWS and never sent to a third-party search engine). When `enabled`, the module creates an AgentCore Gateway with a `web-search` connector target plus a gateway IAM role that can only call that connector, attaches it to the harness as a tool named `websearch`, and appends a short "when to search, and always cite sources" paragraph to the system prompt (override with `instructions`). Pricing: the first 5,000 queries per AWS account per month are free, then $7.00 per 1,000 (see README > AWS cost analysis). Only available in Regions that offer the connector (at the time of writing: us-east-1, us-east-2, us-west-2, eu-west-1, ap-southeast-2, ap-northeast-1).<br/><br/>- `include_domains` / `exclude_domains`: optional domain allow/deny lists (up to 100 each), applied to every search and hidden from the model.<br/>- `connector_version`: pinned connector version (>= 1.2.0 for domain filters).<br/>- `instructions`: replaces the default search guidance appended to the system prompt (the module's `prompts/web_search.md`); e.g. `file("prompts/web_search.md")`. | <pre>object({<br/>    enabled           = optional(bool, false)<br/>    include_domains   = optional(list(string), [])<br/>    exclude_domains   = optional(list(string), [])<br/>    connector_version = optional(string, "1.3.0")<br/>    instructions      = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_whatsapp_api_version"></a> [whatsapp\_api\_version](#input\_whatsapp\_api\_version) | Graph API version used when calling the WhatsApp Cloud API to send replies. | `string` | `"v21.0"` | no |

@@ -236,6 +236,17 @@ variable "web_search" {
   }
 }
 
+variable "timezone" {
+  description = "IANA time zone name (e.g. \"Asia/Jerusalem\", \"America/New_York\") of the assistant's user(s). `processor` prefixes every message with the current date, time and weekday in this zone, so \"today\"/\"tomorrow\" follow the user's clock rather than UTC's (which differ around midnight). If the zone can't be loaded in the Lambda environment, `processor` falls back to UTC, labelled as such, and logs a warning."
+  type        = string
+  default     = "UTC"
+
+  validation {
+    condition     = can(regex("^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$", var.timezone))
+    error_message = "Must be an IANA time zone name such as \"UTC\" or \"Asia/Jerusalem\"."
+  }
+}
+
 variable "bedrock_max_iterations" {
   description = "Maximum number of agent-loop iterations (model calls, each possibly followed by tool calls) the harness may run for a single message. Bounds how many billable tool calls — e.g. web searches — one message can trigger. AWS's own default, used before this variable existed, is 75."
   type        = number

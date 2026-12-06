@@ -45,6 +45,8 @@ follows [Semantic Versioning](https://semver.org/).
   always cite sources" paragraph to the system prompt (overridable via
   `web_search.instructions`). Off by default. Free for the first 5,000
   queries per account per month, then $7.00 per 1,000.
+- `timezone` (default `"UTC"`): IANA time zone for the time line
+  `processor` adds to each message.
 - `bedrock_max_iterations` (default `5`): caps the harness's agent loop per
   message, bounding how many billable tool calls one message can trigger.
 - `bedrock_allowed_tools` (default `null`): explicit override for the
@@ -65,12 +67,23 @@ follows [Semantic Versioning](https://semver.org/).
   Existing deployments using the default get an in-place update of the
   harness's system prompt.
 - A fixed note (`prompts/date_context.md`) is now always appended to the
-  system prompt, including custom ones, explaining the date line `processor`
+  system prompt, including custom ones, explaining the time line `processor`
   adds to each message so the model uses it without repeating it.
-- `processor` now prefixes each user message with today's UTC date
-  (`[Today's date (UTC): YYYY-MM-DD]`), so time-relative questions and the
-  searches they trigger aren't anchored to the model's training cutoff. The
-  prefix is stored in the harness's managed memory along with the message.
+- `processor` now prefixes each user message with the current local date,
+  time and weekday (`[Current time (Asia/Jerusalem): 2026-12-06 00:54, Sunday]`),
+  so time-relative questions and the searches they trigger aren't anchored
+  to the model's training cutoff. The time zone comes from the new
+  `timezone` variable (default `UTC`); without it, "tomorrow" asked just
+  after local midnight resolved to the wrong day. If the zone can't be
+  loaded in the Lambda environment, `processor` falls back to UTC, labelled
+  as such, and logs a warning. The prefix is stored in the harness's
+  managed memory along with the message.
+- `processor` now takes only the **last** assistant message of a harness
+  stream as the reply. When the model calls a server-side (gateway) tool
+  such as web search, the harness streams the whole exchange in one
+  response; previously, lead-in text such as "Let me search..." was glued
+  onto the answer, and the already-executed gateway tool call was also
+  returned as if it still needed executing.
 - The harness's `max_iterations` is now set explicitly (default `5`, via
   `bedrock_max_iterations`) instead of inheriting AWS's default of `75`.
   An in-place update on existing deployments.

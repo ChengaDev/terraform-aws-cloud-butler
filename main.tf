@@ -393,6 +393,9 @@ resource "aws_lambda_function" "processor" {
       # Tool name -> handler Lambda ARN, for routing inline_function tool
       # calls. Unused until the tool-call loop lands (see var.tools).
       INLINE_FUNCTION_HANDLERS = local.inline_function_handlers
+      # IANA time zone for the "[Current time (...)]" line processor adds
+      # to each message. See var.timezone.
+      TIMEZONE = var.timezone
     }
   }
 
