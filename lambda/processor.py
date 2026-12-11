@@ -28,12 +28,14 @@ Cloud API webhook payload as the event. Responsible for:
 Only the Python 3.12 standard library and boto3 (bundled with the Lambda
 runtime) are used — no third-party dependencies, no build step.
 """
+import datetime
 import hashlib
 import json
 import logging
 import os
 import urllib.error
 import urllib.request
+import zoneinfo
 
 import boto3
 
@@ -57,6 +59,9 @@ ALLOWED_PHONE_NUMBERS = {
 # Terraform variable. agentcore_gateway tools never appear here -- the
 # harness executes those server-side and this Lambda never sees them.
 INLINE_FUNCTION_HANDLERS = json.loads(os.environ.get("INLINE_FUNCTION_HANDLERS", "{}"))
+# IANA time zone name (e.g. "Asia/Jerusalem") for the time line prefixed to
+# each message, so "today"/"tomorrow" follow the user's clock, not UTC's.
+TIMEZONE = os.environ.get("TIMEZONE", "UTC")
 
 # A misbehaving tool or model must not be able to chain invoke_harness calls
 # and Lambda invocations forever.
@@ -130,8 +135,20 @@ def _invoke_harness(sender, messages):
     which is scoped by `actorId`/`runtimeSessionId`, not by what's in
     `messages`.
 
+    One stream can hold several messages: when the model calls a
+    server-side tool (an agentcore_gateway tool such as web search), the
+    harness runs it inside this same call and streams the whole exchange --
+    an assistant message (optional lead-in text such as "Let me search..."
+    plus the toolUse), a user message carrying the toolResult, then the
+    assistant's next message. Only the LAST assistant message is the
+    answer: its text is the reply, and only its toolUse blocks are still
+    waiting to be executed (by us, for inline_function tools). So text and
+    tool calls are reset at every assistant messageStart -- otherwise the
+    lead-in text would be glued onto the reply, and an already-executed
+    gateway tool call would be handed to _execute_tool_call.
+
     Returns {"text": str, "tool_uses": [{"toolUseId", "name", "input"}, ...],
-    "stop_reason": str | None}."""
+    "stop_reason": str | None}, all from the last assistant message."""
     response = bedrock_agentcore.invoke_harness(
         harnessArn=BEDROCK_HARNESS_ARN,
         runtimeSessionId=_session_id_for(sender),
@@ -144,9 +161,30 @@ def _invoke_harness(sender, messages):
     stop_reason = None
     current_tool_use = None
     current_tool_input_json = ""
+    current_role = "assistant"
 
     for event in response.get("stream", []):
-        if "contentBlockStart" in event:
+        if "messageStart" in event:
+            current_role = event["messageStart"].get("role", "assistant")
+            if current_role == "assistant":
+                text = ""
+                tool_uses = []
+                current_tool_use = None
+                current_tool_input_json = ""
+        elif current_role != "assistant":
+            # The user-role message carrying a server-side tool's result:
+            # not part of the reply. The tool call it answers was already
+            # executed by the harness, so it must never reach
+            # _execute_tool_call, and any lead-in text before it ("Let me
+            # search...") is not an answer -- even if the stream ends here
+            # (e.g. max_iterations hit) without a final assistant message.
+            tool_result_start = event.get("contentBlockStart", {}).get("start", {}).get("toolResult")
+            if tool_result_start:
+                done_id = tool_result_start.get("toolUseId")
+                tool_uses = [tu for tu in tool_uses if tu["toolUseId"] != done_id]
+                text = ""
+            continue
+        elif "contentBlockStart" in event:
             tool_use_start = event["contentBlockStart"].get("start", {}).get("toolUse")
             if tool_use_start:
                 current_tool_use = {
@@ -205,13 +243,51 @@ def _execute_tool_call(tool_use):
     return {"toolResult": {"toolUseId": tool_use_id, "content": [{"json": payload}], "status": "success"}}
 
 
+def _resolve_timezone(name):
+    """Return (tzinfo, label) for an IANA time zone name, falling back to
+    UTC -- labelled as such, so the model is never told a UTC time is
+    local -- if the name is unknown or this environment has no time zone
+    database (zoneinfo needs the system tz database or the `tzdata`
+    package, and this Lambda deliberately bundles no third-party
+    packages)."""
+    if name and name != "UTC":
+        try:
+            return zoneinfo.ZoneInfo(name), name
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+            logger.warning("Time zone %r is not available here; using UTC for the time line.", name)
+    return datetime.timezone.utc, "UTC"
+
+
+_TZINFO, _TZ_LABEL = _resolve_timezone(TIMEZONE)
+logger.info("Time line uses time zone %s.", _TZ_LABEL)
+
+
+def _now():
+    """Current time in the configured time zone (a seam for tests)."""
+    return datetime.datetime.now(_TZINFO)
+
+
+def _with_date_context(text):
+    """Prefix the user's message with the current date, time and weekday.
+    The model has no clock of its own, so without this, "latest"/"today"/
+    "tomorrow" questions -- and the web searches they trigger -- are
+    anchored to whenever its training data ends. The time zone is the
+    configured one (the user's), so just after local midnight "tomorrow"
+    still means the right day. The prefix is sent as part of the user turn
+    (and so lands in the harness's managed memory with it) because the
+    system prompt is fixed at `terraform apply` time and can't carry a live
+    time. prompts/date_context.md explains this line to the model."""
+    now = _now()
+    return f"[Current time ({_TZ_LABEL}): {now:%Y-%m-%d %H:%M}, {now:%A}]\n{text}"
+
+
 def _run_conversation(sender, text):
     """Run the tool-call loop for one inbound message: invoke the harness,
     and for as long as it comes back asking for an inline_function tool
     call, execute the matching handler and send the result back for the
     model to resume -- until it produces a final text response or
     MAX_TOOL_ITERATIONS is hit."""
-    messages = [{"role": "user", "content": [{"text": text}]}]
+    messages = [{"role": "user", "content": [{"text": _with_date_context(text)}]}]
 
     for _ in range(MAX_TOOL_ITERATIONS):
         result = _invoke_harness(sender, messages)

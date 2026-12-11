@@ -6,6 +6,7 @@ touch a real AWS account and need no credentials.
 Run with: python3 -m unittest discover -s tests -v
 """
 import json
+import datetime
 import os
 import sys
 import unittest
@@ -124,6 +125,75 @@ class InvokeHarnessTests(unittest.TestCase):
         )
 
 
+def _text_events(text):
+    return [{"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": chunk}}} for chunk in text.split("|")]
+
+
+def server_side_search_stream(lead_in, answer):
+    """A stream shaped like a real harness response in which the model calls
+    the web search gateway tool, which the harness executes itself (event
+    shapes captured from a live invocation)."""
+    return [
+        {"messageStart": {"role": "assistant"}},
+        *_text_events(lead_in),
+        {"contentBlockStart": {"contentBlockIndex": 1, "start": {"toolUse": {"toolUseId": "ws1", "name": "web-search___WebSearch", "type": "tool_use"}}}},
+        {"contentBlockDelta": {"contentBlockIndex": 1, "delta": {"toolUse": {"input": '{"query": "weather"}'}}}},
+        {"contentBlockStop": {"contentBlockIndex": 1}},
+        {"messageStop": {"stopReason": "tool_use"}},
+        {"messageStart": {"role": "user"}},
+        {"contentBlockStart": {"contentBlockIndex": 0, "start": {"toolResult": {"toolUseId": "ws1", "status": "success"}}}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolResult": [{"text": '{"results": []}'}]}}},
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "tool_result"}},
+        {"messageStart": {"role": "assistant"}},
+        *_text_events(answer),
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "end_turn"}},
+    ]
+
+
+class ServerSideToolStreamTests(unittest.TestCase):
+    def _parse(self, stream):
+        with patch.object(processor.bedrock_agentcore, "invoke_harness", return_value={"stream": stream}):
+            return processor._invoke_harness("111", [])
+
+    def test_reply_is_only_the_last_assistant_message(self):
+        result = self._parse(server_side_search_stream("Let me |search.", "Rain |tomorrow."))
+        self.assertEqual(result["text"], "Rain tomorrow.")
+        self.assertEqual(result["stop_reason"], "end_turn")
+
+    def test_server_executed_tool_call_is_not_returned_for_execution(self):
+        result = self._parse(server_side_search_stream("Let me search.", "Rain tomorrow."))
+        self.assertEqual(result["tool_uses"], [])
+
+    def test_stream_ending_after_a_tool_result_returns_no_lead_in_and_no_tool_call(self):
+        # e.g. max_iterations reached right after the search ran.
+        stream = server_side_search_stream("Let me search.", "unused")[:11]
+        result = self._parse(stream)
+        self.assertEqual(result["text"], "")
+        self.assertEqual(result["tool_uses"], [])
+
+    def test_run_conversation_returns_the_final_answer_without_executing_anything(self):
+        stream = server_side_search_stream("Let me search.", "Rain tomorrow.")
+        with patch.object(processor.bedrock_agentcore, "invoke_harness", return_value={"stream": stream}), patch.object(
+            processor, "_execute_tool_call"
+        ) as mock_execute, patch.object(processor, "_now", return_value=FIXED_NOW):
+            self.assertEqual(processor._run_conversation("111", "weather?"), "Rain tomorrow.")
+        mock_execute.assert_not_called()
+
+    def test_inline_tool_call_after_a_server_side_search_is_still_returned(self):
+        stream = server_side_search_stream("Searching.", "Adding.")[:-2] + [
+            {"contentBlockStart": {"contentBlockIndex": 1, "start": {"toolUse": {"toolUseId": "t2", "name": "add_numbers"}}}},
+            {"contentBlockDelta": {"contentBlockIndex": 1, "delta": {"toolUse": {"input": '{"a": 1, "b": 2}'}}}},
+            {"contentBlockStop": {"contentBlockIndex": 1}},
+            {"messageStop": {"stopReason": "tool_use"}},
+        ]
+        result = self._parse(stream)
+        self.assertEqual(result["stop_reason"], "tool_use")
+        self.assertEqual([tu["name"] for tu in result["tool_uses"]], ["add_numbers"])
+        self.assertEqual(result["tool_uses"][0]["input"], {"a": 1, "b": 2})
+
+
 class ExecuteToolCallTests(unittest.TestCase):
     def test_invokes_the_registered_handler_synchronously_and_wraps_the_result(self):
         tool_use = {"toolUseId": "t1", "name": "add_numbers", "input": {"a": 1, "b": 2}}
@@ -169,7 +239,65 @@ class ExecuteToolCallTests(unittest.TestCase):
         self.assertEqual(result["toolResult"]["status"], "error")
 
 
+# A fixed local time just after midnight in Israel (still the previous day
+# in UTC) -- the case that motivated the configurable time zone.
+FIXED_NOW = datetime.datetime(2026, 12, 6, 0, 54, tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
+FIXED_PREFIX = "[Current time (Asia/Jerusalem): 2026-12-06 00:54, Sunday]\n"
+
+
+def pin_time(test_case):
+    """Pin processor's clock and time zone label to FIXED_NOW."""
+    for patcher in (
+        patch.object(processor, "_now", return_value=FIXED_NOW),
+        patch.object(processor, "_TZ_LABEL", "Asia/Jerusalem"),
+    ):
+        patcher.start()
+        test_case.addCleanup(patcher.stop)
+
+
+class DateContextTests(unittest.TestCase):
+    def test_prefixes_message_with_local_date_time_and_weekday(self):
+        pin_time(self)
+        self.assertEqual(processor._with_date_context("what's new?"), FIXED_PREFIX + "what's new?")
+
+    def test_system_prompt_note_describes_the_same_prefix(self):
+        # prompts/date_context.md (always appended to the system prompt by
+        # main.tf) tells the model what this line is and not to repeat it.
+        # If the prefix format changes here, that note must change with it.
+        pin_time(self)
+        note_path = os.path.join(os.path.dirname(__file__), "..", "prompts", "date_context.md")
+        with open(note_path, encoding="utf-8") as f:
+            note = f.read()
+        prefix_line = processor._with_date_context("x").split("\n")[0]
+        self.assertIn(prefix_line, note)
+
+    def test_resolves_a_known_time_zone(self):
+        tz, label = processor._resolve_timezone("Asia/Jerusalem")
+        self.assertEqual(label, "Asia/Jerusalem")
+        # Israel is UTC+2 in December: 22:54 UTC is already the next day.
+        utc = datetime.datetime(2026, 12, 5, 22, 54, tzinfo=datetime.timezone.utc)
+        self.assertEqual(utc.astimezone(tz).strftime("%Y-%m-%d %H:%M"), "2026-12-06 00:54")
+
+    def test_unknown_time_zone_falls_back_to_labelled_utc(self):
+        with self.assertLogs(processor.logger, level="WARNING"):
+            tz, label = processor._resolve_timezone("Not/A_Zone")
+        self.assertEqual((tz, label), (datetime.timezone.utc, "UTC"))
+
+    def test_utc_needs_no_time_zone_database(self):
+        with patch.object(processor.zoneinfo, "ZoneInfo", side_effect=AssertionError("must not be called")):
+            self.assertEqual(processor._resolve_timezone("UTC"), (datetime.timezone.utc, "UTC"))
+
+    def test_missing_time_zone_database_falls_back_to_labelled_utc(self):
+        with patch.object(processor.zoneinfo, "ZoneInfo", side_effect=processor.zoneinfo.ZoneInfoNotFoundError("no tzdata")):
+            with self.assertLogs(processor.logger, level="WARNING"):
+                self.assertEqual(processor._resolve_timezone("Asia/Jerusalem"), (datetime.timezone.utc, "UTC"))
+
+
 class RunConversationTests(unittest.TestCase):
+    def setUp(self):
+        # Pin the date so the expected first user message is deterministic.
+        pin_time(self)
+
     def test_returns_text_directly_when_no_tool_use(self):
         with patch.object(
             processor, "_invoke_harness", return_value={"text": "hi!", "tool_uses": [], "stop_reason": "end_turn"}
@@ -177,7 +305,9 @@ class RunConversationTests(unittest.TestCase):
             result = processor._run_conversation("111", "hello")
 
         self.assertEqual(result, "hi!")
-        mock_invoke.assert_called_once_with("111", [{"role": "user", "content": [{"text": "hello"}]}])
+        mock_invoke.assert_called_once_with(
+            "111", [{"role": "user", "content": [{"text": FIXED_PREFIX + "hello"}]}]
+        )
 
     def test_executes_a_tool_call_and_resumes_with_the_result(self):
         tool_use = {"toolUseId": "t1", "name": "add_numbers", "input": {"a": 1, "b": 2}}
@@ -197,7 +327,7 @@ class RunConversationTests(unittest.TestCase):
         self.assertEqual(
             second_call_messages,
             [
-                {"role": "user", "content": [{"text": "what's 1 + 2?"}]},
+                {"role": "user", "content": [{"text": FIXED_PREFIX + "what's 1 + 2?"}]},
                 {
                     "role": "assistant",
                     "content": [{"toolUse": {"toolUseId": "t1", "name": "add_numbers", "input": {"a": 1, "b": 2}}}],

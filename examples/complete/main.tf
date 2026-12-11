@@ -39,6 +39,12 @@ module "whatsapp_assistant" {
 
   bedrock_model_id = var.bedrock_model_id
 
+  # AWS-managed web search (first 5,000 queries/month free, then $7 per
+  # 1,000). Adds a "websearch" tool alongside the ones declared in `tools`.
+  web_search = {
+    enabled = true
+  }
+
   tools = [
     {
       name = "add_numbers"
